@@ -494,6 +494,44 @@ iframe.live {
   background: #000;
   display: block;
 }
+.live-wrap.has-live-error iframe.live {
+  opacity: 0;
+  pointer-events: none;
+}
+.live-error {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(ellipse at center, #1a2433 0%, #0b1017 70%);
+  color: #9eb0c5;
+}
+.live-error[hidden] { display: none !important; }
+.live-error-inner {
+  text-align: center;
+  padding: 1rem;
+  max-width: 16rem;
+}
+.live-error-icon {
+  width: 3.25rem;
+  height: 3.25rem;
+  color: #6f849c;
+  margin-bottom: 0.65rem;
+}
+.live-error-title {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 650;
+  color: #d7e2ef;
+}
+.live-error-msg {
+  margin: 0.35rem 0 0;
+  font-size: 0.86rem;
+  color: #8fa3b8;
+}
 .live-wrap .fs-controls {
   display: none;
   position: absolute;

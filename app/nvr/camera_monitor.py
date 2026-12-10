@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 HEALTH_INTERVAL_SEC = 30
 FAIL_THRESHOLD = 3
 SCAN_COOLDOWN_SEC = 120
-TCP_TIMEOUT = 0.5
+TCP_TIMEOUT = 2.0
 
 
 def check_camera_tcp(host: str, port: int, timeout: float = TCP_TIMEOUT) -> bool:
@@ -102,7 +102,14 @@ def rediscover_camera(
 
     cam.last_scan_at = now
     site = db.get(Site, cam.site_id) if cam.site_id else None
-    scan_cidr = site.vpn_cidr if site and site.vpn_cidr else guess_default_cidr()
+    # Prefer LAN CIDR: VPS reaches cameras via WG AllowedIPs/MASQUERADE on the
+    # real LAN. vpn_cidr is for NETMAP topologies; scanning it when NETMAP is
+    # absent finds nothing and leaves cameras stuck in "lost".
+    scan_cidr = (
+        (site.lan_cidr if site and site.lan_cidr else None)
+        or (site.vpn_cidr if site and site.vpn_cidr else None)
+        or guess_default_cidr()
+    )
     try:
         hosts = scan(scan_cidr, port=cam.rtsp_port or 554)
     except ValueError as exc:

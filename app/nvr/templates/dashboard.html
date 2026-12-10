@@ -57,6 +57,9 @@
     class="card live-card"
     id="live-card-{{ cam.id }}"
     data-camera-id="{{ cam.id }}"
+    data-reachability="{{ cam.reachability_status or 'ok' }}"
+    data-stream-key="cam_{{ cam.id }}"
+    data-go2rtc-public="{{ go2rtc_public }}"
     data-stream-sd="{{ go2rtc_public }}/stream.html?src=cam_{{ cam.id }}"
     data-stream-hd="{{ go2rtc_public }}/stream.html?src=cam_{{ cam.id }}_hd"
     data-stream="{{ go2rtc_public }}/stream.html?src=cam_{{ cam.id }}"
@@ -72,8 +75,20 @@
         <a class="btn btn-secondary live-extra" href="{{ base_path|default('') }}/live/{{ cam.id }}/fullscreen" target="_blank" rel="noopener">Nova aba</a>
       </div>
     </div>
-    <div class="live-wrap" id="live-wrap-{{ cam.id }}">
+    <div class="live-wrap" id="live-wrap-{{ cam.id }}" data-reachability="{{ cam.reachability_status or 'ok' }}">
       <iframe class="live" src="about:blank" allow="autoplay; fullscreen" allowfullscreen loading="lazy"></iframe>
+      <div class="live-error" data-live-error hidden>
+        <div class="live-error-inner" role="status" aria-live="polite">
+          <svg class="live-error-icon" viewBox="0 0 64 64" aria-hidden="true">
+            <rect x="8" y="18" width="36" height="28" rx="4" fill="none" stroke="currentColor" stroke-width="3"/>
+            <path d="M44 26l12-6v24l-12-6z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+            <circle cx="26" cy="32" r="3" fill="currentColor"/>
+            <path d="M12 12l40 40" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
+          </svg>
+          <p class="live-error-title">Sem vídeo</p>
+          <p class="live-error-msg" data-live-error-msg>Sem sinal</p>
+        </div>
+      </div>
       <div class="fs-controls">
         <button type="button" class="btn-secondary" onclick="toggleRotateFs('live-wrap-{{ cam.id }}', this)">Girar ⟲</button>
         <button type="button" class="btn-secondary" onclick="exitFullscreen()">Sair</button>
@@ -83,6 +98,8 @@
   {% endfor %}
 </div>
 {% endif %}
+{% endblock %}
+{% block scripts %}
 <script>
 (function () {
   const KEYS = {
@@ -168,11 +185,16 @@
   function loadCard(card, on) {
     const iframe = card.querySelector('iframe.live');
     if (!iframe) return;
+    const wrap = card.querySelector('.live-wrap');
+    const bad = ['lost', 'unreachable'].includes(String(card.dataset.reachability || '').toLowerCase());
     const src = streamForCard(card);
-    if (on) {
+    if (on && !bad) {
       if (iframe.getAttribute('src') !== src) iframe.src = src;
     } else if (iframe.getAttribute('src') !== 'about:blank') {
       iframe.src = 'about:blank';
+    }
+    if (wrap && window.IcseeLiveError) {
+      wrap.dataset.reachability = card.dataset.reachability || 'ok';
     }
   }
 
@@ -310,6 +332,22 @@
   const onViewportChange = () => applyLayout(layout, { persist: false, resetPage: true });
   if (desktopMq.addEventListener) desktopMq.addEventListener('change', onViewportChange);
   else if (desktopMq.addListener) desktopMq.addListener(onViewportChange);
+
+  function bindLiveErrors() {
+    if (!window.IcseeLiveError) return;
+    cards.forEach((card) => {
+      const wrap = card.querySelector('.live-wrap');
+      if (!wrap || wrap.dataset.errorBound) return;
+      wrap.dataset.errorBound = '1';
+      IcseeLiveError.bind(wrap, {
+        streamKey: card.dataset.streamKey || ('cam_' + card.dataset.cameraId),
+        go2rtcPublic: card.dataset.go2rtcPublic || '',
+        initialStatus: card.dataset.reachability || 'ok',
+      });
+    });
+  }
+  if (window.IcseeLiveError) bindLiveErrors();
+  else document.addEventListener('DOMContentLoaded', bindLiveErrors);
 })();
 
 function toggleFullscreen(id) {

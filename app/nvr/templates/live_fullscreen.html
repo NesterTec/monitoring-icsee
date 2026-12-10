@@ -38,6 +38,18 @@
     body.rotated .bar { opacity: 0.35; }
     body.rotated .bar:hover,
     body.rotated .bar:focus-within { opacity: 1; }
+    .stage.has-live-error iframe { opacity: 0; pointer-events: none; }
+    .live-error {
+      position: absolute; inset: 0; z-index: 1;
+      display: flex; align-items: center; justify-content: center;
+      background: radial-gradient(ellipse at center, #1a2433 0%, #0b1017 70%);
+      color: #9eb0c5;
+    }
+    .live-error[hidden] { display: none !important; }
+    .live-error-inner { text-align: center; padding: 1rem; max-width: 16rem; }
+    .live-error-icon { width: 3.5rem; height: 3.5rem; color: #6f849c; margin-bottom: 0.65rem; }
+    .live-error-title { margin: 0; font-size: 1.05rem; font-weight: 650; color: #d7e2ef; }
+    .live-error-msg { margin: 0.35rem 0 0; font-size: 0.9rem; color: #8fa3b8; }
   </style>
 </head>
 <body>
@@ -48,16 +60,30 @@
     <button type="button" onclick="goFs()">Tela cheia</button>
     <a href="{{ base_path|default('') }}/">Voltar</a>
   </div>
-  <div class="stage" id="stage">
+  <div class="stage" id="stage" data-reachability="{{ camera.reachability_status or 'ok' }}">
     <iframe
       id="player"
+      class="live"
       data-stream-sd="{{ go2rtc_public }}/stream.html?src=cam_{{ camera.id }}"
       data-stream-hd="{{ go2rtc_public }}/stream.html?src=cam_{{ camera.id }}_hd"
       src="about:blank"
       allow="autoplay; fullscreen"
       allowfullscreen
     ></iframe>
+    <div class="live-error" data-live-error hidden>
+      <div class="live-error-inner" role="status" aria-live="polite">
+        <svg class="live-error-icon" viewBox="0 0 64 64" aria-hidden="true">
+          <rect x="8" y="18" width="36" height="28" rx="4" fill="none" stroke="currentColor" stroke-width="3"/>
+          <path d="M44 26l12-6v24l-12-6z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+          <circle cx="26" cy="32" r="3" fill="currentColor"/>
+          <path d="M12 12l40 40" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
+        </svg>
+        <p class="live-error-title">Sem vídeo</p>
+        <p class="live-error-msg" data-live-error-msg>Sem sinal</p>
+      </div>
+    </div>
   </div>
+  <script src="{{ base_path|default('') }}/static/live-error.js?v=1"></script>
   <script>
     const CAMERA_ID = {{ camera.id }};
     const QUALITY_KEY = 'icsee_live_quality_' + CAMERA_ID;
@@ -73,9 +99,14 @@
       }
     }
 
+    const stage = document.getElementById('stage');
+    const initialStatus = (stage && stage.dataset.reachability) || 'ok';
+    const badStart = ['lost', 'unreachable'].includes(String(initialStatus).toLowerCase());
+
     function applyQuality(q) {
       const src = q === 'hd' ? player.dataset.streamHd : player.dataset.streamSd;
-      if (player.getAttribute('src') !== src) player.src = src;
+      const blocked = stage && stage.classList.contains('has-live-error');
+      if (!blocked && player.getAttribute('src') !== src) player.src = src;
       qualityBtn.textContent = q === 'hd' ? 'HD' : 'SD';
       qualityBtn.setAttribute('aria-pressed', q === 'hd' ? 'true' : 'false');
       qualityBtn.classList.toggle('is-hd', q === 'hd');
@@ -87,7 +118,16 @@
       applyQuality(next);
     });
 
-    applyQuality(getQuality());
+    if (window.IcseeLiveError && stage) {
+      IcseeLiveError.bind(stage, {
+        streamKey: 'cam_' + CAMERA_ID,
+        go2rtcPublic: (player.dataset.streamSd || '').replace(/\/stream\.html\?.*$/, ''),
+        initialStatus: initialStatus,
+        iframe: player,
+      });
+    }
+    if (!badStart) applyQuality(getQuality());
+    else player.src = 'about:blank';
 
     async function lockLandscape() {
       try {
