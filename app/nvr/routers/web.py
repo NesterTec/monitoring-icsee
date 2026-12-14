@@ -115,6 +115,34 @@ def _resolve_hosts_for_site(site: Site, lan_or_host: str) -> tuple[str, str]:
         return value, value
 
 
+def _hosts_for_camera_save(
+    site: Site | None,
+    submitted: str,
+    *,
+    previous: Camera | None = None,
+) -> tuple[str, str]:
+    """
+    Resolve (host_lan, host) for create/update.
+
+    Renaming or editing non-IP fields must not remapping a working host onto the
+    VPN block (10.20.x). The VPS reaches cameras via WG AllowedIPs on the real
+    LAN; NETMAP mapping is applied explicitly when provisioning WireGuard.
+    """
+    value = submitted.strip()
+    if not value:
+        raise ValueError("IP da câmera obrigatório")
+    if site is None:
+        return value, value
+    new_lan, _mapped = _resolve_hosts_for_site(site, value)
+    if previous is None:
+        return new_lan, new_lan
+    old_lan = (previous.host_lan or previous.host or "").strip()
+    old_host = (previous.host or "").strip()
+    if value == old_lan or value == old_host:
+        return new_lan, old_host or new_lan
+    return new_lan, new_lan
+
+
 @router.get("/login", response_class=HTMLResponse)
 def login_form(request: Request):
     if sso_required():
@@ -337,7 +365,7 @@ async def cameras_create(request: Request, db: Session = Depends(get_db)):
             },
             status_code=400,
         )
-    host_lan, host = _resolve_hosts_for_site(site, lan_or_host)
+    host_lan, host = _hosts_for_camera_save(site, lan_or_host)
     cam = Camera(
         site_id=site.id,
         name=str(form.get("name") or "").strip(),
@@ -395,11 +423,21 @@ async def cameras_update(camera_id: int, request: Request, db: Session = Depends
     form = await request.form()
     cam.name = str(form.get("name", cam.name)).strip()
     lan_or_host = str(form.get("host_lan") or form.get("host") or cam.host_lan or cam.host).strip()
-    if site:
-        cam.host_lan, cam.host = _resolve_hosts_for_site(site, lan_or_host)
-    else:
-        cam.host = lan_or_host
-        cam.host_lan = lan_or_host
+    try:
+        cam.host_lan, cam.host = _hosts_for_camera_save(site, lan_or_host, previous=cam)
+    except ValueError as exc:
+        return _tpl(
+            request,
+            "camera_form.html",
+            {
+                "user": user,
+                "camera": cam,
+                "error": str(exc),
+                "default_cidr": site.vpn_cidr if site else guess_default_cidr(),
+                "site": site,
+            },
+            status_code=400,
+        )
     cam.username = str(form.get("username", cam.username)).strip()
     password = str(form.get("password") or "").strip()
     if password:
@@ -548,10 +586,21 @@ async def cameras_replace(camera_id: int, request: Request, db: Session = Depend
             },
             status_code=400,
         )
-    if site:
-        host_lan, host = _resolve_hosts_for_site(site, lan_or_host)
-    else:
-        host_lan, host = lan_or_host, lan_or_host
+    try:
+        host_lan, host = _hosts_for_camera_save(site, lan_or_host, previous=cam)
+    except ValueError as exc:
+        return _tpl(
+            request,
+            "camera_form.html",
+            {
+                "user": user,
+                "camera": cam,
+                "error": str(exc),
+                "default_cidr": site.vpn_cidr if site else guess_default_cidr(),
+                "site": site,
+            },
+            status_code=400,
+        )
     ok, detail = probe_rtsp_auth(host, username, password, port=rtsp_port, channel=channel, stream=stream_sub)
     if not ok:
         return _tpl(

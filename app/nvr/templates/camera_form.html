@@ -47,7 +47,7 @@
       <label>IP na LAN de casa</label>
       <input id="field-host" name="host_lan" required value="{{ (camera.host_lan or camera.host) if camera else '' }}" placeholder="192.168.1.15">
       {% if site %}
-      <p class="muted">A VPS alcança a câmera em <code>{{ site.vpn_cidr }}</code> (mapeamento 1:1).{% if camera and camera.host %} Atual na VPS: <code>{{ camera.host }}</code>.{% endif %}</p>
+      <p class="muted">Use o IP da LAN. A VPS acessa via WireGuard (AllowedIPs da LAN).{% if camera and camera.host %} IP usado agora: <code>{{ camera.host }}</code>.{% endif %} Renomear não altera o IP de conexão.</p>
       {% endif %}
       <label>Usuário do dispositivo</label>
       <input id="field-username" name="username" required value="{{ camera.username if camera else '' }}">
