@@ -16,6 +16,16 @@
     <p class="muted">Ao atingir a cota (ou disco quase cheio), os vídeos mais antigos são apagados.</p>
     <p style="margin-top:1rem"><button class="btn-block" type="submit">Salvar</button></p>
   </form>
+  <hr style="border:0;border-top:1px solid var(--border,#2a3548);margin:1.25rem 0">
+  <h2 style="font-size:1.05rem;margin:0 0 0.4rem">Manutenção</h2>
+  <p class="muted">Se a gravação parar (ffmpeg preso / segmentos .ts quebrados), use isto em vez do terminal.</p>
+  <form
+    method="post"
+    action="{{ base_path|default('') }}/settings/repair-recording"
+    onsubmit="return confirm('Reparar gravação agora?\nRemove .ts quebrados e reinicia os gravadores.');"
+  >
+    <button class="btn-secondary btn-block" type="submit">Reparar gravação</button>
+  </form>
   {% else %}
   <p class="muted">Armazenamento e cota são gerenciados pelo superadmin. Cota atual: {{ quota_gb }} GB.</p>
   {% endif %}

@@ -92,6 +92,7 @@ def remux_ts_to_mp4(ts_path: Path) -> Path | None:
 class RecorderManager:
     def __init__(self) -> None:
         self._procs: dict[int, subprocess.Popen] = {}
+        self._started_at: dict[int, float] = {}
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._known_files: set[str] = set()
@@ -112,8 +113,60 @@ class RecorderManager:
 
     def stop_camera(self, camera_id: int) -> None:
         proc = self._procs.pop(camera_id, None)
+        self._started_at.pop(camera_id, None)
         if proc is not None:
             self._terminate(camera_id, proc)
+
+    def cleanup_broken_ts(self, storage: Path, *, min_age_sec: int = 60) -> list[str]:
+        """Remove leftover .ts that cannot become playable MP4 (not actively written)."""
+        root = storage / "cameras"
+        removed: list[str] = []
+        if not root.exists():
+            return removed
+        now = time.time()
+        for ts_path in list(root.rglob("*.ts")):
+            try:
+                st = ts_path.stat()
+            except OSError:
+                continue
+            if (now - st.st_mtime) < min_age_sec:
+                continue
+            if st.st_size < 256 * 1024:
+                try:
+                    ts_path.unlink(missing_ok=True)
+                    removed.append(str(ts_path))
+                    logger.warning("repair removed tiny ts %s (%s bytes)", ts_path, st.st_size)
+                except OSError:
+                    pass
+                continue
+            mp4 = remux_ts_to_mp4(ts_path)
+            if mp4 is None and ts_path.exists():
+                try:
+                    ts_path.unlink(missing_ok=True)
+                    removed.append(str(ts_path))
+                    logger.warning("repair removed unremuxable ts %s", ts_path)
+                except OSError:
+                    pass
+        return removed
+
+    def repair(self, db: Session) -> dict:
+        """Clean broken .ts leftovers and restart all enabled recorders."""
+        storage = get_storage_path(db)
+        removed = self.cleanup_broken_ts(storage)
+        self.stop_all()
+        self.start_background()
+        self.reconcile(db)
+        recording = [
+            c.id
+            for c in db.query(Camera)
+            .filter(Camera.enabled.is_(True), Camera.recording_enabled.is_(True))
+            .all()
+        ]
+        return {
+            "removed_ts": len(removed),
+            "removed_paths": removed,
+            "recording_cameras": recording,
+        }
 
     def reconcile(self, db: Session) -> None:
         storage = get_storage_path(db)
@@ -124,10 +177,30 @@ class RecorderManager:
         for cam_id in list(self._procs):
             if cam_id not in wanted:
                 self._terminate(cam_id, self._procs.pop(cam_id))
+                self._started_at.pop(cam_id, None)
+        settings = get_settings()
+        stale_after = max(int(settings.segment_seconds) * 2, 120)
+        now = time.time()
         for cam_id, cam in wanted.items():
             proc = self._procs.get(cam_id)
-            if proc is None or proc.poll() is not None:
+            dead = proc is None or proc.poll() is not None
+            age = now - self._started_at.get(cam_id, now)
+            stale = (
+                (not dead)
+                and age >= stale_after
+                and self._recorder_stale(storage, cam_id, stale_after)
+            )
+            if dead or stale:
+                if stale and proc is not None:
+                    logger.warning(
+                        "restarting stale recorder camera_id=%s (no new segments for >%ss)",
+                        cam_id,
+                        stale_after,
+                    )
+                    self._terminate(cam_id, self._procs.pop(cam_id))
+                    self._started_at.pop(cam_id, None)
                 self._procs[cam_id] = self._spawn(cam, storage)
+                self._started_at[cam_id] = now
 
     def _spawn(self, cam: Camera, storage: Path) -> subprocess.Popen:
         password = decrypt_secret(cam.password_enc)
@@ -173,6 +246,27 @@ class RecorderManager:
         except subprocess.TimeoutExpired:
             proc.kill()
 
+    def _recorder_stale(self, storage: Path, camera_id: int, stale_after: int) -> bool:
+        """True when ffmpeg is alive but not producing new .ts/.mp4 (stuck/deleted inode)."""
+        cam_dir = storage / "cameras" / str(camera_id)
+        if not cam_dir.exists():
+            return True
+        newest_mtime = None
+        for path in cam_dir.rglob("*"):
+            if not path.is_file():
+                continue
+            if path.suffix.lower() not in {".ts", ".mp4"}:
+                continue
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                continue
+            if newest_mtime is None or mtime > newest_mtime:
+                newest_mtime = mtime
+        if newest_mtime is None:
+            return True
+        return (time.time() - newest_mtime) > stale_after
+
     def _file_stable(self, path: Path) -> bool:
         try:
             size = path.stat().st_size
@@ -195,6 +289,17 @@ class RecorderManager:
                 continue
             mp4 = remux_ts_to_mp4(ts_path)
             if mp4 is None:
+                # Drop broken/empty leftovers so the loop does not retry forever.
+                try:
+                    size = ts_path.stat().st_size
+                except OSError:
+                    size = 0
+                if size < 256 * 1024:
+                    logger.warning("removing unremuxable tiny ts %s (%s bytes)", ts_path, size)
+                    try:
+                        ts_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
                 continue
             self._register_mp4(db, mp4)
 

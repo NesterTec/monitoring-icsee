@@ -752,6 +752,41 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
     )
 
 
+@router.post("/settings/repair-recording")
+def settings_repair_recording(request: Request, db: Session = Depends(get_db)):
+    user = _user_or_redirect(request, db)
+    if isinstance(user, RedirectResponse):
+        return user
+    if not is_superadmin(user):
+        raise HTTPException(403, detail="Apenas superadmin repara gravação")
+    error = None
+    ok = None
+    try:
+        result = recorder_manager.repair(db)
+        n_ts = result["removed_ts"]
+        n_cams = len(result["recording_cameras"])
+        ok = (
+            f"Gravação reparada: {n_ts} arquivo(s) .ts removido(s), "
+            f"{n_cams} câmera(s) gravando novamente."
+        )
+    except Exception as exc:
+        error = str(exc)
+    storage = get_storage_path(db)
+    return _tpl(
+        request,
+        "settings.html",
+        {
+            "user": user,
+            "storage_path": str(storage),
+            "quota_gb": get_quota_gb(db),
+            "used_bytes": dir_size(storage),
+            "free_bytes": free_bytes(storage),
+            "error": error,
+            "ok": ok,
+        },
+    )
+
+
 # --- Site (localidade) for regular users ---
 
 
