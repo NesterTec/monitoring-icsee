@@ -604,9 +604,13 @@ def _recording_presets():
 def recordings_list(
     request: Request,
     camera_id: int | None = None,
+    day: str | None = None,
+    time_from: str | None = None,
+    time_to: str | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
     preset: str | None = None,
+    page: int = 1,
     db: Session = Depends(get_db),
 ):
     user = _user_or_redirect(request, db)
@@ -617,12 +621,17 @@ def recordings_list(
     if camera_id is not None and camera_id not in allowed_ids:
         raise HTTPException(404)
     presets = _recording_presets()
+    page_size = 20
+    page = max(1, int(page or 1))
     segments: list[RecordingSegment] = []
+    total = 0
     error = None
     range_label = None
     use_preset = bool(preset and preset in presets)
-    use_custom = bool(date_from and date_to)
-    searched = bool(camera_id and (use_preset or use_custom))
+    # Prefer day + hours (ex.: ontem 14:00–15:00). Legacy date_from/date_to still works.
+    use_day_hours = bool(day and time_from and time_to)
+    use_custom_dates = bool(date_from and date_to) and not use_day_hours
+    searched = bool(camera_id and (use_preset or use_day_hours or use_custom_dates))
 
     if searched:
         try:
@@ -632,28 +641,62 @@ def recordings_list(
                 start = now - delta
                 end = now
                 range_label = _label
+            elif use_day_hours:
+                day_dt = datetime.strptime(day, "%Y-%m-%d")
+                tf = datetime.strptime(time_from, "%H:%M").time()
+                tt = datetime.strptime(time_to, "%H:%M").time()
+                start = day_dt.replace(hour=tf.hour, minute=tf.minute, second=0, microsecond=0)
+                end = day_dt.replace(hour=tt.hour, minute=tt.minute, second=59, microsecond=0)
+                if end < start:
+                    raise ValueError("A hora final deve ser maior ou igual à hora inicial.")
+                range_label = f"{day} · {time_from} → {time_to}"
             else:
                 start = datetime.strptime(date_from, "%Y-%m-%d")
                 end = datetime.strptime(date_to, "%Y-%m-%d").replace(hour=23, minute=59, second=59)
                 if end < start:
                     raise ValueError("A data final deve ser maior ou igual à data inicial.")
                 range_label = f"{date_from} → {date_to}"
+            q = db.query(RecordingSegment).filter(
+                RecordingSegment.camera_id == camera_id,
+                RecordingSegment.started_at >= start,
+                RecordingSegment.started_at <= end,
+            )
+            total = q.count()
+            pages = max(1, (total + page_size - 1) // page_size)
+            if page > pages:
+                page = pages
             segments = (
-                db.query(RecordingSegment)
-                .filter(
-                    RecordingSegment.camera_id == camera_id,
-                    RecordingSegment.started_at >= start,
-                    RecordingSegment.started_at <= end,
-                )
-                .order_by(RecordingSegment.started_at.desc())
-                .limit(300)
+                q.order_by(RecordingSegment.started_at.desc())
+                .offset((page - 1) * page_size)
+                .limit(page_size)
                 .all()
             )
         except ValueError as exc:
             error = str(exc)
             searched = False
-    elif camera_id and not use_preset and not use_custom:
-        error = "Escolha um período rápido ou informe as datas De/Até."
+            total = 0
+            page = 1
+    elif camera_id and not use_preset and not use_day_hours and not use_custom_dates:
+        error = "Escolha um período rápido ou informe o dia e o horário (ex.: 14:00–15:00)."
+
+    pages = max(1, (total + page_size - 1) // page_size) if searched else 1
+
+    def _page_qs(p: int) -> str:
+        from urllib.parse import urlencode
+
+        params: dict[str, str | int] = {"page": p}
+        if camera_id is not None:
+            params["camera_id"] = camera_id
+        if use_preset and preset:
+            params["preset"] = preset
+        if use_day_hours:
+            params["day"] = day or ""
+            params["time_from"] = time_from or ""
+            params["time_to"] = time_to or ""
+        if use_custom_dates:
+            params["date_from"] = date_from or ""
+            params["date_to"] = date_to or ""
+        return urlencode(params)
 
     return _tpl(
         request,
@@ -663,6 +706,9 @@ def recordings_list(
             "segments": segments,
             "cameras": cameras,
             "camera_id": camera_id,
+            "day": day or "",
+            "time_from": time_from or "",
+            "time_to": time_to or "",
             "date_from": date_from or "",
             "date_to": date_to or "",
             "preset": preset or "",
@@ -670,6 +716,12 @@ def recordings_list(
             "searched": searched,
             "range_label": range_label,
             "error": error,
+            "page": page,
+            "pages": pages,
+            "page_size": page_size,
+            "total": total,
+            "query_prev": _page_qs(page - 1) if page > 1 else "",
+            "query_next": _page_qs(page + 1) if page < pages else "",
         },
     )
 

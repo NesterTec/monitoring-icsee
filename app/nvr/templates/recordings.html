@@ -2,12 +2,12 @@
 {% block title %}Gravações — ICSEE NVR{% endblock %}
 {% block content %}
 <h1>Gravações</h1>
-<p class="page-lead">Filtre por câmera e período para reproduzir os segmentos gravados.</p>
+<p class="page-lead">Filtre por câmera, dia e horário para reproduzir os segmentos.</p>
 <div class="card">
-  <p class="muted" style="margin-top:0">1) Câmera · 2) Período rápido ou datas · 3) Buscar</p>
+  <p class="muted" style="margin-top:0">Ex.: câmera + ontem + 14:00 até 15:00</p>
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
-  <form id="rec-form" method="get">
+  <form id="rec-form" method="get" action="{{ base_path|default('') }}/recordings">
     <label>Câmera</label>
     <select name="camera_id" id="camera_id" required>
       <option value="" disabled {% if not camera_id %}selected{% endif %}>Selecione...</option>
@@ -24,24 +24,27 @@
         class="btn-secondary{% if preset == key %} btn{% endif %}"
         name="preset"
         value="{{ key }}"
-        formaction="{{ base_path|default('') }}/recordings"
         onclick="return requireCamera()"
       >{{ label }}</button>
       {% endfor %}
     </div>
 
-    <label>Ou período personalizado</label>
+    <label style="margin-top:1rem">Dia e horário</label>
     <div class="date-row">
       <div class="field">
+        <label>Dia</label>
+        <input type="date" name="day" id="day" value="{{ day }}">
+      </div>
+      <div class="field">
         <label>De</label>
-        <input type="date" name="date_from" id="date_from" value="{{ date_from }}">
+        <input type="time" name="time_from" id="time_from" value="{{ time_from }}" step="60">
       </div>
       <div class="field">
         <label>Até</label>
-        <input type="date" name="date_to" id="date_to" value="{{ date_to }}">
+        <input type="time" name="time_to" id="time_to" value="{{ time_to }}" step="60">
       </div>
       <div class="field">
-        <button type="submit" class="btn-block" onclick="return requireCustom()">Buscar datas</button>
+        <button type="submit" class="btn-block" onclick="return requireDayHours()">Buscar</button>
       </div>
     </div>
   </form>
@@ -53,7 +56,7 @@
 </div>
 {% else %}
 <div class="card">
-  <p class="muted">{{ range_label }} · {{ segments|length }} segmento(s). Toque em Reproduzir para carregar.</p>
+  <p class="muted">{{ range_label }} · {{ total }} segmento(s) · página {{ page }}/{{ pages }}</p>
   <div class="table-wrap">
   <table>
     <thead><tr><th>Início</th><th>Tamanho</th><th></th></tr></thead>
@@ -72,6 +75,7 @@
       <tr id="player-row-{{ s.id }}" style="display:none">
         <td colspan="3">
           <video id="player-{{ s.id }}" controls playsinline preload="none" style="width:100%;max-height:50vh;background:#000;border-radius:8px"></video>
+          <p class="muted" id="player-err-{{ s.id }}" style="display:none;margin:0.5rem 0 0"></p>
         </td>
       </tr>
     {% else %}
@@ -80,6 +84,18 @@
     </tbody>
   </table>
   </div>
+
+  {% if pages > 1 %}
+  <div class="actions" style="margin-top:1rem;flex-wrap:wrap;gap:0.5rem;align-items:center">
+    {% if page > 1 %}
+    <a class="btn-secondary" href="{{ base_path|default('') }}/recordings?{{ query_prev }}">‹ Anterior</a>
+    {% endif %}
+    <span class="muted">Página {{ page }} de {{ pages }}</span>
+    {% if page < pages %}
+    <a class="btn-secondary" href="{{ base_path|default('') }}/recordings?{{ query_next }}">Próxima ›</a>
+    {% endif %}
+  </div>
+  {% endif %}
 </div>
 {% endif %}
 <script>
@@ -89,36 +105,49 @@ function requireCamera() {
     alert('Selecione a câmera primeiro.');
     return false;
   }
-  document.getElementById('date_from').value = '';
-  document.getElementById('date_to').value = '';
+  document.getElementById('day').value = '';
+  document.getElementById('time_from').value = '';
+  document.getElementById('time_to').value = '';
   return true;
 }
-function requireCustom() {
+function requireDayHours() {
   const cam = document.getElementById('camera_id');
-  const from = document.getElementById('date_from');
-  const to = document.getElementById('date_to');
+  const day = document.getElementById('day');
+  const from = document.getElementById('time_from');
+  const to = document.getElementById('time_to');
   if (!cam.value) {
     alert('Selecione a câmera primeiro.');
     return false;
   }
-  if (!from.value || !to.value) {
-    alert('Informe as datas De e Até.');
+  if (!day.value || !from.value || !to.value) {
+    alert('Informe o dia e o horário De/Até (ex.: 14:00 e 15:00).');
     return false;
   }
   return true;
 }
 function playSeg(id, btn) {
+  const base = window.ICSEE_BASE || '';
   const row = document.getElementById('player-row-' + id);
   const video = document.getElementById('player-' + id);
+  const err = document.getElementById('player-err-' + id);
   document.querySelectorAll('tr[id^="player-row-"]').forEach((r) => {
     if (r.id !== row.id) {
       r.style.display = 'none';
       const v = r.querySelector('video');
       if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
+      const e = document.getElementById(r.id.replace('player-row-', 'player-err-'));
+      if (e) { e.style.display = 'none'; e.textContent = ''; }
     }
   });
   row.style.display = '';
-  video.src = '/recordings/' + id + '/file';
+  if (err) { err.style.display = 'none'; err.textContent = ''; }
+  video.onerror = () => {
+    if (err) {
+      err.style.display = '';
+      err.textContent = 'Não foi possível reproduzir este segmento.';
+    }
+  };
+  video.src = base + '/recordings/' + id + '/file';
   video.play().catch(() => {});
   btn.textContent = 'Reproduzindo';
   row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
